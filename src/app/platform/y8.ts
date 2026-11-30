@@ -8,8 +8,10 @@
  *   works: onAuth only logs, nothing waits for a login.
  * - no ad call before init; with an ad blocker (no SDK) the game plays on without ads and hides the rewarded buttons
  * - interstitials, only from a player click outside a board: `start` on the first Play of the title, `next` on
- *   Next / Journey / Menu of a cleared board's result screen and on Restart. No frequency cap of our own: the SDK
- *   paces them, and a break that shows nothing continues at once.
+ *   Next / Journey / Menu of a cleared board's result screen and on Restart. Y8 rule (1.0.1): at most one per
+ *   Y8_AD_GAP (180 s): skipped during the first 180 s after the game starts and within 180 s of the last ad of any
+ *   kind that interrupted play (interstitial or rewarded), so never one after every board. A break that shows
+ *   nothing continues at once.
  * - pause + mute in beforeAd, resume + restore audio (the player's own settings) in afterAd. adBreakDone settles the
  *   request; so do .catch(), a throw and a timeout (nothing started within AD_TIMEOUT, or AD_MAX in all), exactly once.
  * - rewarded (`reward`): beforeReward(showAdFn) calls showAdFn(); the reward only after adViewed; adDismissed or no
@@ -24,6 +26,32 @@ import { AD_MAX, AD_TIMEOUT, type AdSlot, type Platform } from './types';
 export const Y8_APP_ID = '6af4b118ca1c6869a74e0363';
 export const Y8_GAME_ID = '292543';
 export const Y8_SDK_URL = 'https://cdn.y8.com/minimal-sdk/2-0/y8.min.js';
+/** Y8: every rewarded button carries a visible ad mark (▶ in a small "AD" badge) */
+export const Y8_AD_BADGE = '<span class="ad-badge" aria-label="AD"><i>▶</i>AD</span>';
+/** Y8 rule: at most one interstitial per 180 s, none in the first 180 s after the game starts (ms) */
+export const Y8_AD_GAP = 180_000;
+
+/**
+ * The Y8 interstitial pacer: `lastAdAt` is the time of the last ad shown (any type that interrupted play), starting
+ * at the game's start, so the first 180 s are ad-free too. Pure (the clock is injected) for the unit tests.
+ */
+export class AdPacer {
+  private lastAdAt: number;
+  constructor(
+    private readonly now: () => number = Date.now,
+    private readonly gap = Y8_AD_GAP,
+  ) {
+    this.lastAdAt = now();
+  }
+  /** may an interstitial be shown now */
+  canShow() {
+    return this.now() - this.lastAdAt >= this.gap;
+  }
+  /** an ad (interstitial or rewarded) actually started */
+  shown() {
+    this.lastAdAt = this.now();
+  }
+}
 
 export interface Y8AdBreakInfo {
   breakStatus?: string;
@@ -64,17 +92,24 @@ export class Y8Platform implements Platform {
   private busy = false;
   private listening = false;
   private pausedBy = new Set<PauseReason>();
+  /** the 180 s rule; the game starts when this module is created (page load) */
+  readonly pacer: AdPacer;
   onMute: (m: boolean) => void = () => {};
   onAdPause: (paused: boolean) => void = () => {};
 
   constructor(
     private readonly appId = Y8_APP_ID,
     private readonly gameId = Y8_GAME_ID,
-  ) {}
+    now: () => number = Date.now,
+  ) {
+    this.pacer = new AdPacer(now);
+  }
 
   /** the portal snippet; waits for `y8sdk.ready` at most `timeoutMs` (ad blocker: never comes), a late SDK still initializes */
   async init(timeoutMs = 3000) {
     this.listen();
+    // the media-recording build (Y8_RECORDING=1, never uploaded) has no ad adapter at all
+    if (__Y8_NO_ADS__) return;
     await new Promise<void>((res) => {
       const to = setTimeout(res, timeoutMs);
       window.addEventListener(
@@ -132,6 +167,10 @@ export class Y8Platform implements Platform {
   /** the ad system reported ready (adConfig.onReady) */
   get adSystemReady() {
     return this.adsReady;
+  }
+  /** a rewarded ad can be asked for right now (SDK initialized, ad system ready, no other ad running) */
+  rewardedReady() {
+    return this.y8Sdk !== null && this.adsReady && !this.busy;
   }
   locale() {
     return null;
@@ -191,6 +230,8 @@ export class Y8Platform implements Platform {
         beforeAd: () => {
           if (done) return;
           started = true;
+          // an ad interrupts play: the 180 s gap counts from here (interstitials and rewarded alike)
+          this.pacer.shown();
           this.setPaused('ad', true);
         },
         afterAd: () => this.setPaused('ad', false),
@@ -218,9 +259,13 @@ export class Y8Platform implements Platform {
     });
   }
 
-  /** `start` on the first Play of the title, `next` at every other break; the SDK alone paces them */
+  /**
+   * `start` on the first Play of the title, `next` at every other break; skipped (the game goes on at once) in the
+   * first 180 s after the game starts and within 180 s of the last ad
+   */
   async interstitial(slot: AdSlot): Promise<void> {
     if (!this.y8Sdk || this.playing) return;
+    if (!this.pacer.canShow()) return;
     if (slot === 'preroll') {
       if (this.startShown) return;
       this.startShown = true;

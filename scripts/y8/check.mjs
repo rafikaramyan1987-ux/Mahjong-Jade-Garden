@@ -6,8 +6,9 @@
 //    SDK is bundled, or the App ID / Game ID / `y8sdk.ready` / emitReadyEvent / the ad callbacks are missing,
 //  - another portal / ad network (crazygames, gamedistribution, gamepix, playgama, gamemonetize, googlesyndication),
 //    an <iframe> or window.open is in the bundle,
-//  - a media file is missing, not the exact size / a JPEG, over its limit (2 MB for 760x570, 5 MB for the rest, 50 MB
-//    for videos), or a video is not an H.264 MP4 of 1280x720 / 960x720 and 20–30 s (--no-media: skipped).
+//  - a media file is missing, not the exact size / format, or over its limit (1.0.1: screenshots-760x570/{1,2,3}.png
+//    and screenshots-1280x720/{1,2,3}.png PNG < 2 / 5 MB; the promo JPGs; gameplay-1280x720.mp4 an H.264 MP4 of
+//    1280x720, 30–40 s, < 50 MB), or the old rejected media is still there (--no-media: skipped).
 // Usage: node scripts/y8/check.mjs [zip] [--no-media]
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, statSync } from 'node:fs';
@@ -15,7 +16,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const args = process.argv.slice(2);
-const zip = resolve(args[0] && !args[0].startsWith('--') ? args[0] : 'submission-y8/mahjong-jade-garden-y8-v1.zip');
+const zip = resolve(args[0] && !args[0].startsWith('--') ? args[0] : 'submission-y8/mahjong-jade-garden-y8-v1.0.1.zip');
 const SDK = 'https://cdn.y8.com/minimal-sdk/2-0/y8.min.js';
 const BANNED = ['crazygames', 'gamedistribution', 'gamepix', 'playgama', 'gamemonetize', 'googlesyndication', '<iframe', 'window.open'];
 const NAMESPACE = /^https?:\/\/www\.w3\.org\//;
@@ -78,13 +79,13 @@ if (!args.includes('--no-media')) {
   const M = 'submission-y8/media';
   const MB = 1024 * 1024;
   const imgs = [
-    ...[1, 2, 3, 4].map((i) => [`screenshot-760x570-${i}.jpg`, 760, 570, 2 * MB]),
-    ...[1, 2, 3, 4].map((i) => [`screenshot-1280x720-${i}.jpg`, 1280, 720, 5 * MB]),
-    ['promo-landscape-1920x1080.jpg', 1920, 1080, 5 * MB],
-    ['promo-portrait-1080x1920.jpg', 1080, 1920, 5 * MB],
-    ['promo-card-760x570.jpg', 760, 570, 2 * MB],
+    ...[1, 2, 3].map((i) => [`screenshots-760x570/${i}.png`, 760, 570, 2 * MB, 'PNG']),
+    ...[1, 2, 3].map((i) => [`screenshots-1280x720/${i}.png`, 1280, 720, 5 * MB, 'PNG']),
+    ['promo-landscape-1920x1080.jpg', 1920, 1080, 5 * MB, 'JPEG'],
+    ['promo-portrait-1080x1920.jpg', 1080, 1920, 5 * MB, 'JPEG'],
+    ['promo-card-760x570.jpg', 760, 570, 2 * MB, 'JPEG'],
   ];
-  for (const [f, w, h, limit] of imgs) {
+  for (const [f, w, h, limit, want] of imgs) {
     const p = `${M}/${f}`;
     if (!existsSync(p)) {
       check(true, `${p} missing`, '');
@@ -92,23 +93,19 @@ if (!args.includes('--no-media')) {
     }
     const [iw, ih, fmt] = execFileSync('identify', ['-format', '%w %h %m', p], { encoding: 'utf8' }).trim().split(' ');
     const size = statSync(p).size;
-    check(+iw !== w || +ih !== h || fmt !== 'JPEG' || size >= limit, `${p}: ${iw}x${ih} ${fmt}, ${size} bytes (want ${w}x${h} JPEG < ${limit / MB} MB)`, `${p}: ${w}x${h} JPEG, ${(size / 1024).toFixed(0)} KB`);
+    check(+iw !== w || +ih !== h || fmt !== want || size >= limit, `${p}: ${iw}x${ih} ${fmt}, ${size} bytes (want ${w}x${h} ${want} < ${limit / MB} MB)`, `${p}: ${w}x${h} ${want}, ${(size / 1024).toFixed(0)} KB`);
   }
-  for (const [f, w, h] of [
-    ['gameplay-1280x720.mp4', 1280, 720],
-    ['gameplay-960x720.mp4', 960, 720],
-  ]) {
-    const p = `${M}/${f}`;
-    if (!existsSync(p)) {
-      check(true, `${p} missing`, '');
-      continue;
-    }
+  const old = ['gameplay-960x720.mp4', ...[1, 2, 3, 4].flatMap((i) => [`screenshot-760x570-${i}.jpg`, `screenshot-1280x720-${i}.jpg`])].filter((f) => existsSync(`${M}/${f}`));
+  check(old.length, `rejected 1.0 media still present: ${old.join(', ')}`, 'none of the rejected 1.0 media left');
+  const p = `${M}/gameplay-1280x720.mp4`;
+  if (!existsSync(p)) check(true, `${p} missing`, '');
+  else {
     const probe = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_streams', '-show_format', p], { encoding: 'utf8' }));
     const v = probe.streams.find((s) => s.codec_type === 'video');
     const dur = +probe.format.duration;
     const size = statSync(p).size;
-    const ok = v && v.codec_name === 'h264' && v.width === w && v.height === h && dur >= 20 && dur <= 30 && size < 50 * MB && /mp4/.test(probe.format.format_name);
-    check(!ok, `${p}: ${v?.codec_name} ${v?.width}x${v?.height}, ${dur}s, ${size} bytes (want H.264 MP4 ${w}x${h}, 20–30 s, < 50 MB)`, `${p}: H.264 MP4 ${w}x${h}, ${dur.toFixed(1)} s, ${(size / MB).toFixed(1)} MB`);
+    const ok = v && v.codec_name === 'h264' && v.width === 1280 && v.height === 720 && dur >= 30 && dur <= 40 && size < 50 * MB && /mp4/.test(probe.format.format_name);
+    check(!ok, `${p}: ${v?.codec_name} ${v?.width}x${v?.height}, ${dur}s, ${size} bytes (want H.264 MP4 1280x720, 30–40 s, < 50 MB)`, `${p}: H.264 MP4 1280x720, ${dur.toFixed(1)} s, ${(size / MB).toFixed(1)} MB`);
   }
 }
 

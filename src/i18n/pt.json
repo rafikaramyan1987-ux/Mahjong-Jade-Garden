@@ -130,6 +130,8 @@
   "ad.oneHint": "+1 dica",
   "ad.oneShuffle": "+1 embaralhamento",
   "ad.oneUndo": "+1 desfazer",
+  "ad.watch": "Ver anúncio",
+  "ad.unavailable": "Anúncio indisponível",
   "stuck.freeShuffle": "Embaralhar (grátis)",
   "stuck.shuffleLeft": "Embaralhar (restam {n})",
   "settings.tileSize": "Tamanho das peças",

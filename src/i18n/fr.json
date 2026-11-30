@@ -130,6 +130,8 @@
   "ad.oneHint": "+1 indice",
   "ad.oneShuffle": "+1 mélange",
   "ad.oneUndo": "+1 annulation",
+  "ad.watch": "Regarder une pub",
+  "ad.unavailable": "Pub indisponible",
   "stuck.freeShuffle": "Mélanger (gratuit)",
   "stuck.shuffleLeft": "Mélanger ({n} restants)",
   "settings.tileSize": "Taille des tuiles",

@@ -130,6 +130,8 @@
   "ad.oneHint": "+1 hint",
   "ad.oneShuffle": "+1 schudbeurt",
   "ad.oneUndo": "+1 zet terug",
+  "ad.watch": "Advertentie bekijken",
+  "ad.unavailable": "Advertentie niet beschikbaar",
   "stuck.freeShuffle": "Schudden (gratis)",
   "stuck.shuffleLeft": "Schudden (nog {n})",
   "settings.tileSize": "Steengrootte",

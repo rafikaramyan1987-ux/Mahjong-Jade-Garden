@@ -44,6 +44,8 @@ const STUB = `(() => {
 })();`;
 
 async function boot(page: Page, sdk: 'stub' | 'blocked' = 'stub') {
+  // a controllable clock (it runs normally; fastForward() jumps over the 180 s ad gaps)
+  await page.clock.install();
   const errors: string[] = [];
   const requests: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -82,68 +84,123 @@ test('y8.min.js from the CDN once (async, in <head>), initialized with the App I
   expect(errors).toEqual([]);
 });
 
-test('Play: start ad (paused + muted in beforeAd, resumed in afterAd), a board is played; Next and Menu: next ads; never before init', async ({ page }) => {
+test('180 s rule: no start ad in the first 180 s; then one ad (paused + muted) per 180 s at most, never after every board; never before init', async ({ page }) => {
   const { errors } = await boot(page);
-  await page.evaluate(() => (window.__y8.hold = true));
+  // Play within the first 180 s after the game started: no start ad
   await page.click('[data-testid=play]');
-  await expect.poll(() => calls(page)).toEqual(['start']);
-  await expect.poll(() => state(page).then((s) => s.adPaused)).toBe(true);
-  expect((await state(page)).audio).toMatchObject({ silent: true, suspend: true });
-  await page.evaluate(() => window.__y8.finish!());
   await expect.poll(() => state(page).then((s) => s.screen)).toBe('board');
-  expect((await state(page)).adPaused).toBe(false);
-  await page.evaluate(() => (window.__y8.hold = false));
+  expect(await calls(page)).toEqual([]);
   await page.evaluate(() => window.__mjg.skipTutorial());
   await playPairs(page, 3);
-  // no ad during a board
-  expect(await calls(page)).toEqual(['start']);
+  await page.evaluate(() => window.__mjg.solve());
+  await expect(page.locator('[data-testid=win]')).toBeVisible();
+  // still inside the first 180 s: Next goes straight to board 2
+  await page.click('[data-testid=next]');
+  await expect.poll(() => state(page).then((s) => s.modal === null && (s.remaining ?? 0) > 0)).toBe(true);
+  expect(await calls(page)).toEqual([]);
+  // 180 s later: the next break shows a `next` ad (paused + muted while it runs)
+  await page.clock.fastForward('03:01');
+  await page.evaluate(() => (window.__y8.hold = true));
   await page.evaluate(() => window.__mjg.solve());
   await expect(page.locator('[data-testid=win]')).toBeVisible();
   await page.click('[data-testid=next]');
-  await expect.poll(() => calls(page)).toEqual(['start', 'next']);
-  // board 2 is open once the ad is over
+  await expect.poll(() => calls(page)).toEqual(['next']);
+  await expect.poll(() => state(page).then((s) => s.adPaused)).toBe(true);
+  expect((await state(page)).audio).toMatchObject({ silent: true, suspend: true });
+  await page.evaluate(() => window.__y8.finish!());
   await expect.poll(() => state(page).then((s) => s.modal === null && (s.remaining ?? 0) > 0)).toBe(true);
-  expect((await state(page)).journey).toBe(1);
-  // a break with no ad continues at once
-  await page.evaluate(() => (window.__y8.mode = 'noAd'));
+  expect((await state(page)).adPaused).toBe(false);
+  await page.evaluate(() => (window.__y8.hold = false));
+  // the very next board, under 180 s after that ad: no ad (never one after every board)
+  await page.clock.fastForward('02:00');
   await page.evaluate(() => window.__mjg.solve());
   await expect(page.locator('[data-testid=win]')).toBeVisible();
   await page.click('[data-testid=win-menu]');
   await expect.poll(() => state(page).then((s) => s.screen)).toBe('title');
-  expect(await calls(page)).toEqual(['start', 'next', 'next']);
-  // Play again: no second start ad
+  expect(await calls(page)).toEqual(['next']);
+  // Restart (retry) in the pause menu also follows the rule: 180 s after the last ad → an ad
   await page.click('[data-testid=play]');
   await expect.poll(() => state(page).then((s) => s.screen)).toBe('board');
-  expect(await calls(page)).toEqual(['start', 'next', 'next']);
+  expect(await calls(page)).toEqual(['next']);
+  await page.clock.fastForward('01:01');
+  await page.click('[data-testid=menu]');
+  await page.click('[data-testid=restart]');
+  await expect.poll(() => calls(page)).toEqual(['next', 'next']);
   expect(await page.evaluate(() => window.__y8.calls.some((c) => c.startsWith('BEFORE-INIT')))).toBe(false);
   expect(errors).toEqual([]);
 });
 
-test('rewarded +1 hint: explained first; no ad → "No ad available right now, try later"; dismissed → nothing; viewed → the hint', async ({ page }) => {
+test('rewarded +1 hint: "▶ AD Watch ad · +1 hint"; no ad → disabled "Ad unavailable"; dismissed → nothing; viewed → the hint', async ({ page }) => {
   const { errors } = await boot(page);
   await page.click('[data-testid=play]');
   await expect.poll(() => state(page).then((s) => s.screen)).toBe('board');
   await page.evaluate(() => window.__mjg.skipTutorial());
   for (let i = 0; i < 3; i++) await page.click('[data-testid=hint]');
-  await expect(page.locator('[data-testid=hint] .badge')).toHaveText('+1');
+  // the HUD shows the ad mark on the +1
+  await expect(page.locator('[data-testid=hint] .badge .ad-badge')).toHaveText('▶AD');
+  await expect(page.locator('[data-testid=hint] .badge')).toHaveText('▶AD+1');
   await page.click('[data-testid=hint]');
   const btn = page.locator('[data-testid=reward]');
-  await expect(btn).toHaveText(/Watch an ad: \+1 hint/);
+  await expect(btn).toHaveText('▶ADWatch ad · +1 hint');
+  await expect(btn.locator('.ad-badge')).toBeVisible();
+  await expect(btn).toBeEnabled();
   await page.evaluate(() => (window.__y8.mode = 'noAd'));
   await btn.click();
-  await expect(btn).toHaveText('No ad available right now, try later');
+  await expect(btn).toHaveText('▶ADAd unavailable');
+  await expect(btn).toBeDisabled();
   await expect(btn).toBeEnabled({ timeout: 5000 });
+  await expect(btn).toHaveText('▶ADWatch ad · +1 hint');
   await page.evaluate(() => (window.__y8.mode = 'dismissed'));
   await btn.click();
-  await expect(btn).toHaveText('No ad available right now, try later');
+  await expect(btn).toHaveText('▶ADAd unavailable');
   await expect(btn).toBeEnabled({ timeout: 5000 });
   expect((await state(page)).hintsLeft).toBe(0);
-  await page.evaluate(() => (window.__y8.mode = 'viewed'));
+  // the reward only once the ad has completed
+  await page.evaluate(() => {
+    window.__y8.mode = 'viewed';
+    window.__y8.hold = true;
+  });
   await btn.click();
+  await expect.poll(() => state(page).then((s) => s.adPaused)).toBe(true);
+  expect((await state(page)).hintsLeft).toBe(0);
+  await expect(btn).toBeVisible();
+  await page.evaluate(() => window.__y8.finish!());
   await expect(btn).toHaveCount(0);
   expect((await state(page)).adPaused).toBe(false);
   expect((await calls(page)).filter((c) => c === 'reward')).toHaveLength(3);
   expect(errors).toEqual([]);
+});
+
+test('labels in every language: "Watch ad" / "Ad unavailable" with the AD badge', async ({ page }) => {
+  const want: Record<string, [string, string]> = {
+    en: ['Watch ad', 'Ad unavailable'],
+    fr: ['Regarder une pub', 'Pub indisponible'],
+    de: ['Werbung ansehen', 'Werbung nicht verfügbar'],
+    it: ['Guarda pubblicità', 'Pubblicità non disponibile'],
+    es: ['Ver anuncio', 'Anuncio no disponible'],
+    pt: ['Ver anúncio', 'Anúncio indisponível'],
+    nl: ['Advertentie bekijken', 'Advertentie niet beschikbaar'],
+    pl: ['Obejrzyj reklamę', 'Reklama niedostępna'],
+    tr: ['Reklam izle', 'Reklam mevcut değil'],
+    ru: ['Смотреть рекламу', 'Реклама недоступна'],
+  };
+  await page.route(Y8_SDK, (r) => r.fulfill({ contentType: 'application/javascript', body: STUB }));
+  for (const [lang, [watch, off]] of Object.entries(want)) {
+    await page.goto(`/?fresh&menu&lang=${lang}`);
+    await page.waitForSelector('body[data-ready="1"]');
+    await page.click('[data-testid=play]');
+    await expect.poll(() => state(page).then((s) => s.screen)).toBe('board');
+    await page.evaluate(() => window.__mjg.skipTutorial());
+    for (let i = 0; i < 3; i++) await page.click('[data-testid=hint]');
+    await page.click('[data-testid=hint]');
+    const btn = page.locator('[data-testid=reward]');
+    await expect(btn, lang).toContainText(watch);
+    await expect(btn.locator('.ad-badge'), lang).toBeVisible();
+    await page.evaluate(() => (window.__y8.mode = 'noAd'));
+    await btn.click();
+    await expect(btn, lang).toContainText(off);
+    await expect(btn, lang).toBeDisabled();
+  }
 });
 
 test('hidden page / lost focus pauses and mutes the game; coming back resumes it', async ({ page }) => {
@@ -171,17 +228,19 @@ test('hidden page / lost focus pauses and mutes the game; coming back resumes it
   expect(errors).toEqual([]);
 });
 
-test('with the SDK blocked (ad blocker) the game plays a board, without rewarded buttons', async ({ page }) => {
+test('with the SDK blocked (ad blocker) the game plays a board; rewarded buttons are shown disabled ("Ad unavailable")', async ({ page }) => {
   const { errors } = await boot(page, 'blocked');
   await page.click('[data-testid=play]');
   await expect.poll(() => state(page).then((s) => s.screen)).toBe('board');
   await page.evaluate(() => window.__mjg.skipTutorial());
   await playPairs(page, 2);
   for (let i = 0; i < 3; i++) await page.click('[data-testid=hint]');
-  await expect(page.locator('[data-testid=hint] .badge')).toHaveText('0');
+  await expect(page.locator('[data-testid=hint] .badge')).toHaveText('▶AD+1');
   await page.click('[data-testid=hint]');
-  await page.waitForTimeout(300);
-  expect(await page.locator('[data-testid=reward]').count()).toBe(0);
+  const btn = page.locator('[data-testid=reward]');
+  await expect(btn).toHaveText('▶ADAd unavailable');
+  await expect(btn).toBeDisabled();
+  await page.click('[data-testid=no-thanks]');
   await page.evaluate(() => window.__mjg.solve());
   await expect(page.locator('[data-testid=win]')).toBeVisible();
   await page.click('[data-testid=next]');

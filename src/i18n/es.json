@@ -130,6 +130,8 @@
   "ad.oneHint": "+1 pista",
   "ad.oneShuffle": "+1 mezcla",
   "ad.oneUndo": "+1 deshacer",
+  "ad.watch": "Ver anuncio",
+  "ad.unavailable": "Anuncio no disponible",
   "stuck.freeShuffle": "Mezclar (gratis)",
   "stuck.shuffleLeft": "Mezclar (quedan {n})",
   "settings.tileSize": "Tamaño de fichas",

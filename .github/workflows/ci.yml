@@ -278,8 +278,8 @@ jobs:
         run: npm run build:y8
       - name: Y8 zip + media checks (index.html at the root, CDN SDK async in <head>, no bundled SDK, no other ad network; every media file at its exact size and limit)
         run: node scripts/y8/zip.mjs ci-y8/mahjong-jade-garden-y8.zip
-      - name: Committed zip (submission-y8/mahjong-jade-garden-y8-v1.zip) passes the same checks
-        run: node scripts/y8/check.mjs submission-y8/mahjong-jade-garden-y8-v1.zip
+      - name: Committed zip (submission-y8/mahjong-jade-garden-y8-v1.0.1.zip) passes the same checks
+        run: node scripts/y8/check.mjs submission-y8/mahjong-jade-garden-y8-v1.0.1.zip
       - name: Playwright smoke test of dist-y8 (stubbed SDK; loads, no ad before init, start / next, rewarded, hidden / blur pause, ad blocker, no console errors)
         run: npm run test:e2e:y8
       - name: The other builds never contain the Y8 SDK
