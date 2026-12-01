@@ -1,215 +1,225 @@
-// Y8 media (docs.y8.com/studio/media), all into submission-y8/media/, rendered from the real game (the Y8 build with
-// its SDK blocked, so no ad ever covers the game):
-//  - screenshot-760x570-{1..4}.jpg (Standard Screenshot) and screenshot-1280x720-{1..4}.jpg (Widescreen Screenshot):
-//    the same four moments at both sizes, each laid out natively at its size (rendered at 2x, then downscaled)
-//      1. Journey board 22 in play, a tile picked   2. a combo on board 10   3. a cleared board with its stars
-//      4. the garden journey map (spring)
-//  - promo-landscape-1920x1080.jpg, promo-portrait-1080x1920.jpg, promo-card-760x570.jpg: the game's cover art with its
-//    logo (src/art/cover.ts, `?shot=cover`), laid out natively at each size
-//  - gameplay-1280x720.mp4 and gameplay-960x720.mp4: one scripted take of real play (every move a real click on the
-//    tile, the next pair from the game's own hint solver, seeded deal), recorded at each size: board 10 from its first
-//    move, a hint, combos, the board cleared with its stars around 14 s, then Next and the start of board 11. No intro,
-//    no menus, no sound. 26 s.
-// Usage: node scripts/y8/media.mjs [--only shots,promos,video]   (runs `npm run build:y8` first)
+// Y8 media 1.0.1 (docs.y8.com/studio/media), all into submission-y8/media/, from the real game. Y8 asked for active
+// gameplay only: no result screens, no garden / journey viewer, no menus, no cuts, no trailer.
+//
+// It runs on the RECORDING build (`Y8_RECORDING=1 vite build --mode y8` → dist-y8-recording/): the Y8 build with its ad
+// adapter disabled (no SDK tag, no ads). That build is only for media; the upload zip is the normal dist-y8/.
+//
+//  - screenshots-1280x720/{1..3}.png and screenshots-760x570/{1..3}.png: six different journey boards across the four
+//    seasons, each in active play (tiles on the board, HUD visible, a few pairs already taken, no dialog or popup),
+//    captured natively at that size (deviceScaleFactor 1, PNG, no resizing or editing)
+//  - gameplay-1280x720.mp4: ONE continuous Playwright recordVideo take (viewport 1280x720) of real tile-matching on a
+//    100-tile board: the script picks a valid free pair (the game's own solver) and clicks it at a human pace (one
+//    pair every ~1.5–2.5 s, with mouse travel and the odd hover), and stops long before the board could be cleared
+//    (no "Board cleared" popup). While recording, the game state is sampled every 200 ms and the take is rejected if
+//    anything but active play shows (a dialog, the result screen, a menu, an ad pause). The only processing afterwards
+//    is the conversion to H.264 MP4: it starts at the first gameplay frame (the page load before it is not part of
+//    the take) and runs for CLIP seconds, with no cut inside. A frame per second is then extracted for review
+//    (submission-y8/media/.review/, not committed) and checked to be the board.
+//  - promo-*.jpg (only with --only promos): the cover art, unchanged since 1.0 (Y8 accepted them).
+// Usage: node scripts/y8/media.mjs [--only shots,video,promos]
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { chromium } from 'playwright';
 import { serve } from '../serve.mjs';
 
 const args = process.argv.slice(2);
-const only = args.includes('--only') ? args[args.indexOf('--only') + 1].split(',') : ['shots', 'promos', 'video'];
+const only = args.includes('--only') ? args[args.indexOf('--only') + 1].split(',') : ['shots', 'video'];
 const OUT = 'submission-y8/media';
 const MB = 1024 * 1024;
+/** gameplay seconds in the MP4 (Y8: 30–40 s) */
+const CLIP = 36;
 mkdirSync(OUT, { recursive: true });
-execFileSync('npm', ['run', 'build:y8'], { stdio: 'inherit' });
-const { url, close } = await serve(4186, 'y8');
+
+// the recording build: Y8 build without its ad adapter
+process.env.Y8_RECORDING = '1';
+execFileSync('npx', ['vite', 'build', '--mode', 'y8'], { stdio: 'inherit', env: process.env });
+const html = readFileSync('dist-y8-recording/index.html', 'utf8');
+if (html.includes('cdn.y8.com')) throw new Error('the recording build must not load the Y8 SDK');
+const { url, close } = await serve(4186, 'y8'); // vite preview inherits Y8_RECORDING → serves dist-y8-recording/
 const browser = await chromium.launch();
 
-const jpg = (png, out, w, h, limit) => {
-  execFileSync('convert', [png, '-filter', 'Lanczos', '-resize', `${w}x${h}!`, '-strip', '-sampling-factor', '4:2:0', '-quality', '90', '-interlace', 'JPEG', out]);
-  rmSync(png);
-  const s = statSync(out).size;
-  if (s >= limit) throw new Error(`${out}: ${s} bytes, limit ${limit}`);
-  console.log(`wrote ${out} (${(s / 1024).toFixed(0)} KB)`);
-};
+/** seeded randomness, so a re-run makes the same take */
+let rs = 1987;
+const rnd = () => ((rs = (rs * 1103515245 + 12345) % 2147483648) / 2147483648);
+const between = (a, b) => a + (b - a) * rnd();
 
-async function open(w, h, dpr, q = '') {
-  const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: dpr });
+const state = (p) => p.evaluate(() => window.__mjg.state());
+/** active play: the board, no dialog / result screen / tutorial / ad pause, tiles left */
+const activePlay = (s) => s.screen === 'board' && s.modal === null && !s.adPaused && (s.remaining ?? 0) > 0 && s.tutorial === 0;
+
+async function openBoard(ctx, n) {
   const p = await ctx.newPage();
   p.on('pageerror', (e) => console.error('pageerror', e.message));
-  // no SDK: no ads in the pictures
-  await p.route('https://cdn.y8.com/**', (r) => r.abort());
-  await p.goto(`${url}?fresh&menu&${q}`);
+  await p.goto(`${url}?fresh&menu`);
   await p.waitForSelector('body[data-ready="1"]');
-  await p.waitForTimeout(300);
-  return { ctx, p };
-}
-/** Journey board n (1-based), tutorial done */
-async function board(p, n) {
   await p.evaluate((k) => {
     window.__mjg.setJourney(k - 1);
+    window.__mjg.skipTutorial();
     window.__mjg.showTitle();
   }, n);
   await p.click('[data-testid=play]');
-  await p.waitForTimeout(300);
+  await p.waitForFunction(() => {
+    const s = window.__mjg.state();
+    return s.screen === 'board' && (s.remaining ?? 0) > 0;
+  });
   await p.evaluate(() => window.__mjg.skipTutorial());
-  await p.waitForTimeout(500);
+  // the board's entrance animation
+  await p.waitForTimeout(1500);
+  const s = await state(p);
+  if (!activePlay(s)) throw new Error(`board ${n}: not in active play: ${JSON.stringify(s)}`);
+  return p;
 }
-async function match(p, gap = 40) {
+
+/** move the mouse like a hand (a few steps, a short rest), then click */
+async function humanClick(p, x, y) {
+  await p.mouse.move(x + between(-6, 6), y + between(-6, 6), { steps: Math.round(between(8, 16)) });
+  await p.waitForTimeout(between(120, 260));
+  await p.mouse.click(x, y);
+}
+
+/** take one valid free pair at a natural pace; sometimes hover another tile first */
+async function playPair(p, hover = false) {
   const pr = await p.evaluate(() => window.__mjg.pair());
-  if (!pr) return false;
-  for (const [x, y] of pr) {
-    await p.mouse.click(x, y);
-    await p.waitForTimeout(gap);
+  if (!pr) throw new Error('no free pair');
+  if (hover) {
+    const s = await p.evaluate(() => window.__mjg.fill());
+    await p.mouse.move(s.box.x + s.box.w * between(0.2, 0.8), s.box.y + s.box.h * between(0.2, 0.8), { steps: 14 });
+    await p.waitForTimeout(between(350, 650));
   }
-  return true;
+  await humanClick(p, ...pr[0]);
+  await p.waitForTimeout(between(250, 550));
+  await humanClick(p, ...pr[1]);
 }
 
-const MOMENTS = [
-  async (p) => {
-    await board(p, 22);
-    for (let k = 0; k < 4; k++) await match(p);
-    await p.waitForTimeout(600);
-    const pr = await p.evaluate(() => window.__mjg.pair());
-    await p.mouse.click(pr[0][0], pr[0][1]);
-    await p.waitForTimeout(400);
-  },
-  async (p) => {
-    await board(p, 10);
-    for (let k = 0; k < 4; k++) await match(p, 120);
-    await p.waitForTimeout(250);
-  },
-  async (p) => {
-    await board(p, 5);
-    for (let k = 0; k < 2; k++) await match(p);
-    await p.evaluate(() => window.__mjg.setTime(94));
-    await p.evaluate(() => window.__mjg.solve());
-    await p.waitForSelector('[data-testid=win]');
-    await p.waitForTimeout(2600);
-  },
-  async (p) => {
-    await p.evaluate(() => window.__mjg.setJourney(9));
-    await p.click('[data-testid=journey]');
-    await p.locator('.season-banner:not([disabled])').last().click();
-    await p.waitForTimeout(800);
-  },
-];
-
-if (only.includes('shots'))
-  for (const [w, h, limit] of [
-    [1280, 720, 5 * MB],
-    [760, 570, 2 * MB],
-  ])
-    for (const [i, run] of MOMENTS.entries()) {
-      const { ctx, p } = await open(w, h, 2, 'seed=21');
-      await run(p);
-      const png = `${OUT}/.tmp.png`;
-      await p.screenshot({ path: png });
+// ------------------------------------------------------------------ screenshots (active play only)
+if (only.includes('shots')) {
+  // [size, [board, pairs taken before the shot, a tile picked?]] — six boards over the four seasons
+  const SHOTS = [
+    [[1280, 720], [[12, 5, true], [27, 7, false], [44, 6, true]]],
+    [[760, 570], [[22, 6, true], [38, 5, false], [57, 7, true]]],
+  ];
+  for (const [[w, h], boards] of SHOTS) {
+    const dir = join(OUT, `screenshots-${w}x${h}`);
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(dir, { recursive: true });
+    for (const [i, [n, pairs, pick]] of boards.entries()) {
+      const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 1 });
+      const p = await openBoard(ctx, n);
+      for (let k = 0; k < pairs; k++) {
+        await playPair(p);
+        await p.waitForTimeout(between(500, 900));
+      }
+      // let the score / combo labels fade away
+      await p.waitForTimeout(2600);
+      if (pick) {
+        const pr = await p.evaluate(() => window.__mjg.pair());
+        await p.mouse.click(...pr[0]);
+        await p.waitForTimeout(350);
+      }
+      await p.mouse.move(w - 2, h - 2);
+      const s = await state(p);
+      if (!activePlay(s)) throw new Error(`screenshot board ${n}: not active play ${JSON.stringify(s)}`);
+      if (await p.locator('.float, .backdrop').count()) throw new Error(`screenshot board ${n}: a popup or label is showing`);
+      const file = join(dir, `${i + 1}.png`);
+      await p.screenshot({ path: file });
       await ctx.close();
-      jpg(png, `${OUT}/screenshot-${w}x${h}-${i + 1}.jpg`, w, h, limit);
+      console.log(`wrote ${file} (board ${n}, ${s.remaining} tiles on the board, ${(statSync(file).size / 1024).toFixed(0)} KB)`);
     }
+  }
+}
 
-if (only.includes('promos'))
+// ------------------------------------------------------------------ promos (unchanged art)
+if (only.includes('promos')) {
   for (const [w, h, file, limit] of [
     [1920, 1080, 'promo-landscape-1920x1080.jpg', 5 * MB],
     [1080, 1920, 'promo-portrait-1080x1920.jpg', 5 * MB],
     [760, 570, 'promo-card-760x570.jpg', 2 * MB],
   ]) {
     const dpr = w >= 1080 ? 1 : 2;
-    const { ctx, p } = await open(w, h, dpr, 'shot=cover');
+    const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: dpr });
+    const p = await ctx.newPage();
+    await p.goto(`${url}?fresh&menu&shot=cover`);
+    await p.waitForSelector('body[data-ready="1"]');
+    await p.waitForTimeout(300);
     const png = `${OUT}/.tmp.png`;
     await p.screenshot({ path: png });
     await ctx.close();
-    jpg(png, `${OUT}/${file}`, w, h, limit);
+    const out = `${OUT}/${file}`;
+    execFileSync('convert', [png, '-filter', 'Lanczos', '-resize', `${w}x${h}!`, '-strip', '-sampling-factor', '4:2:0', '-quality', '90', '-interlace', 'JPEG', out]);
+    rmSync(png);
+    if (statSync(out).size >= limit) throw new Error(`${out} over ${limit} bytes`);
+    console.log(`wrote ${out}`);
   }
-
-// a soft ring where the player clicks, so viewers can follow the moves
-const RIPPLE = () => {
-  addEventListener(
-    'pointerdown',
-    (e) => {
-      const d = document.createElement('div');
-      d.style.cssText = `position:fixed;left:${e.clientX - 22}px;top:${e.clientY - 22}px;width:44px;height:44px;border-radius:50%;border:3px solid rgba(255,236,170,.95);box-shadow:0 0 12px rgba(255,220,120,.8);pointer-events:none;z-index:99;transition:transform .45s ease-out,opacity .45s ease-out`;
-      document.body.appendChild(d);
-      requestAnimationFrame(() => {
-        d.style.transform = 'scale(1.6)';
-        d.style.opacity = '0';
-      });
-      setTimeout(() => d.remove(), 500);
-    },
-    true,
-  );
-};
-const CLIP = 26;
-
-async function record(w, h) {
-  const out = resolve(OUT, `gameplay-${w}x${h}.mp4`);
-  const tmp = resolve(OUT, `.frames-${w}x${h}`);
-  rmSync(tmp, { recursive: true, force: true });
-  mkdirSync(tmp, { recursive: true });
-  const { ctx, p } = await open(w, h, 1, 'seed=1987');
-  await ctx.addInitScript(RIPPLE);
-  await p.evaluate(RIPPLE);
-  await board(p, 10);
-  // CDP screencast: every painted frame with its timestamp
-  const cdp = await ctx.newCDPSession(p);
-  const frames = [];
-  cdp.on('Page.screencastFrame', async (f) => {
-    const file = join(tmp, `f${String(frames.length).padStart(5, '0')}.jpg`);
-    writeFileSync(file, Buffer.from(f.data, 'base64'));
-    frames.push({ file, t: f.metadata.timestamp });
-    await cdp.send('Page.screencastFrameAck', { sessionId: f.sessionId }).catch(() => {});
-  });
-  await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 92, maxWidth: w, maxHeight: h });
-  const t0 = Date.now();
-  await p.waitForTimeout(500);
-  let k = 0;
-  const playBoard = async (stopAt) => {
-    for (;;) {
-      if (Date.now() - t0 > stopAt * 1000) return;
-      const s = await p.evaluate(() => window.__mjg.state());
-      if (s.modal === 'win' || !s.remaining) return;
-      if (s.modal === 'stuck') {
-        await p.click('[data-testid=stuck-shuffle]');
-        await p.waitForTimeout(600);
-        continue;
-      }
-      k++;
-      if (k === 6) {
-        // a hint, then the glowing pair
-        await p.click('[data-testid=hint]');
-        await p.waitForTimeout(1000);
-      }
-      const pr = await p.evaluate(() => window.__mjg.pair());
-      if (!pr) return;
-      await p.mouse.click(...pr[0]);
-      await p.waitForTimeout(170);
-      await p.mouse.click(...pr[1]);
-      await p.waitForTimeout(k === 6 ? 500 : 250);
-    }
-  };
-  await playBoard(CLIP);
-  await p.waitForSelector('[data-testid=win]');
-  console.log(`  ${w}x${h}: board cleared at ${((Date.now() - t0) / 1000).toFixed(1)} s`);
-  await p.waitForTimeout(4200);
-  await p.click('[data-testid=next]');
-  await p.waitForTimeout(900);
-  await playBoard(CLIP + 0.5);
-  while (Date.now() - t0 < (CLIP + 1) * 1000) await p.waitForTimeout(100);
-  await cdp.send('Page.stopScreencast');
-  await ctx.close();
-  const list = frames.map((f, i) => `file '${f.file}'\nduration ${Math.max(0.001, (frames[i + 1]?.t ?? f.t + 0.04) - f.t).toFixed(4)}`).join('\n');
-  writeFileSync(join(tmp, 'list.txt'), `ffconcat version 1.0\n${list}\nfile '${frames.at(-1).file}'\n`);
-  execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', join(tmp, 'list.txt'), '-t', String(CLIP), '-vf', `fps=30,scale=${w}:${h}`, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '20', '-preset', 'slow', '-movflags', '+faststart', '-an', out]);
-  rmSync(tmp, { recursive: true, force: true });
-  const s = statSync(out).size;
-  if (s >= 50 * MB) throw new Error(`${out}: ${s} bytes (limit 50 MB)`);
-  console.log(`wrote ${out} (${(s / MB).toFixed(1)} MB, ${CLIP} s)`);
 }
+
+// ------------------------------------------------------------------ gameplay video: one continuous take
 if (only.includes('video')) {
-  await record(1280, 720);
-  await record(960, 720);
+  const BOARD = 41; // autumn, 100 tiles
+  const W = 1280;
+  const H = 720;
+  const raw = resolve(OUT, '.raw');
+  rmSync(raw, { recursive: true, force: true });
+  mkdirSync(raw, { recursive: true });
+  const ctx = await browser.newContext({ viewport: { width: W, height: H }, deviceScaleFactor: 1, recordVideo: { dir: raw, size: { width: W, height: H } } });
+  // the video starts with the page
+  const t0 = Date.now();
+  const p = await openBoard(ctx, BOARD);
+  const start = await state(p);
+  // the take: from here on only active play, sampled every 200 ms
+  const tStart = (Date.now() - t0) / 1000;
+  const bad = [];
+  let samples = 0;
+  const watch = setInterval(async () => {
+    try {
+      const s = await state(p);
+      samples++;
+      if (!activePlay(s)) bad.push({ t: ((Date.now() - t0) / 1000 - tStart).toFixed(1), s });
+      if (await p.locator('.backdrop').count()) bad.push({ t: ((Date.now() - t0) / 1000 - tStart).toFixed(1), s: 'dialog' });
+    } catch {
+      /* page closing */
+    }
+  }, 200);
+  await p.waitForTimeout(800);
+  let pairs = 0;
+  const end = Date.now() + (CLIP + 1.5) * 1000;
+  while (Date.now() < end) {
+    const s = await state(p);
+    // never near the end of the board, never a dead end (stop instead of a dialog)
+    if ((s.remaining ?? 0) <= 20 || (s.matches ?? 0) === 0) throw new Error(`board would end: ${JSON.stringify(s)}`);
+    const tPair = Date.now();
+    await playPair(p, pairs % 5 === 3);
+    pairs++;
+    // about one pair every 1.5–2.5 s
+    const rest = between(1500, 2500) - (Date.now() - tPair);
+    if (rest > 0) await p.waitForTimeout(Math.min(rest, Math.max(0, end - Date.now())));
+  }
+  clearInterval(watch);
+  const last = await state(p);
+  const video = p.video();
+  await ctx.close();
+  const webm = await video.path();
+  if (bad.length) throw new Error(`the take shows something other than active play: ${JSON.stringify(bad.slice(0, 3))}`);
+  console.log(`take: board ${BOARD}, ${start.remaining} → ${last.remaining} tiles, ${pairs} pairs in ${CLIP + 1.5} s, ${samples} state samples all active play; gameplay from ${tStart.toFixed(2)} s of the raw video`);
+
+  // the only processing: H.264 MP4, from the first gameplay frame, CLIP s, no cut inside
+  const out = resolve(OUT, 'gameplay-1280x720.mp4');
+  execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-ss', (tStart + 0.2).toFixed(2), '-i', webm, '-t', String(CLIP), '-c:v', 'libx264', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-crf', '17', '-preset', 'slow', '-vf', `scale=${W}:${H}`, '-movflags', '+faststart', '-an', out]);
+  const size = statSync(out).size;
+  if (size >= 50 * MB) throw new Error(`${out}: ${size} bytes (limit 50 MB)`);
+  console.log(`wrote ${out} (${(size / MB).toFixed(1)} MB, ${CLIP} s)`);
+
+  // review: one frame per second
+  const review = resolve(OUT, '.review');
+  rmSync(review, { recursive: true, force: true });
+  mkdirSync(review, { recursive: true });
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-i', out, '-vf', 'fps=1', join(review, 'f%02d.png')]);
+  execFileSync('montage', [...readdirSync(review).sort().map((f) => join(review, f)), '-tile', '6x', '-geometry', '320x180+4+4', join(review, 'contact-sheet.jpg')]);
+  console.log(`review frames: ${readdirSync(review).length - 1} in ${review}/ (contact-sheet.jpg)`);
+  rmSync(raw, { recursive: true, force: true });
 }
+
+// old 1.0 media that Y8 rejected (result screen, garden viewer, edited video)
+for (const f of ['gameplay-960x720.mp4', ...[1, 2, 3, 4].flatMap((i) => [`screenshot-760x570-${i}.jpg`, `screenshot-1280x720-${i}.jpg`])]) if (existsSync(join(OUT, f))) rmSync(join(OUT, f));
 await browser.close();
 close();

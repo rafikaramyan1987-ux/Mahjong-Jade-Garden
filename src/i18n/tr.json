@@ -130,6 +130,8 @@
   "ad.oneHint": "+1 ipucu",
   "ad.oneShuffle": "+1 karıştırma",
   "ad.oneUndo": "+1 geri alma",
+  "ad.watch": "Reklam izle",
+  "ad.unavailable": "Reklam mevcut değil",
   "stuck.freeShuffle": "Karıştır (ücretsiz)",
   "stuck.shuffleLeft": "Karıştır ({n} kaldı)",
   "settings.tileSize": "Taş boyutu",

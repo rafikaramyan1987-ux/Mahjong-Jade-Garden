@@ -130,6 +130,8 @@
   "ad.oneHint": "+1 Tipp",
   "ad.oneShuffle": "+1 Mischen",
   "ad.oneUndo": "+1 Zurück",
+  "ad.watch": "Werbung ansehen",
+  "ad.unavailable": "Werbung nicht verfügbar",
   "stuck.freeShuffle": "Mischen (gratis)",
   "stuck.shuffleLeft": "Mischen (noch {n})",
   "settings.tileSize": "Steingröße",

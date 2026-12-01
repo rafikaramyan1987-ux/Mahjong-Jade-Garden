@@ -4,32 +4,49 @@
 - **Hosting:** direct upload of the zip. This is a single-player game, so per docs.y8.com/studio/iframe-game-hosting
   it is uploaded to Y8 rather than iframe-hosted.
 
+## Version 1.0.1 (answers Y8's review)
+
+- **Interstitials at most once every 180 s.** The Y8 adapter keeps the time of the last ad that interrupted play
+  (interstitial or rewarded), starting at the game's start. An interstitial request (Play, Next / Journey / Menu after
+  a board, Restart) is skipped, and the game goes on at once, during the first 180 s after the game starts and within
+  180 s of the last ad. So there is never an interstitial after every board.
+- **Every rewarded button says it is an ad:** an ad mark (▶ in a small yellow "AD" badge) plus a localized label,
+  "Watch ad · +1 hint" (FR "Regarder une pub", DE "Werbung ansehen", IT "Guarda pubblicità", ES "Ver anuncio",
+  PT "Ver anúncio", NL "Advertentie bekijken", PL "Obejrzyj reklamę", TR "Reklam izle", RU "Смотреть рекламу").
+  The HUD's "+1" on a used-up Hint / Undo / Shuffle carries the same badge. When no rewarded ad can be shown (no SDK,
+  the ad system not ready, another ad running, or the last request brought none), the button is disabled and says
+  "Ad unavailable" ("Pub indisponible", "Werbung nicht verfügbar", "Pubblicità non disponibile", …). The reward is
+  given only after the rewarded ad completes (`adViewed`).
+- **New media, active play only:** see below. Nothing else in the game changed.
+
 ## Files to upload (which file goes in which Y8 slot)
 
 | Y8 Studio tab → slot | File (in this folder) | Spec, checked by `scripts/y8/check.mjs` |
 |---|---|---|
-| **Builds** → upload | `mahjong-jade-garden-y8-v1.zip` | `index.html` at the zip root, one self-contained file, relative paths, ~320 KB |
-| **Media** → Standard Screenshot (×4) | `media/screenshot-760x570-1.jpg` … `-4.jpg` | 760x570 JPG, < 2 MB |
-| **Media** → Widescreen Screenshot (×4) | `media/screenshot-1280x720-1.jpg` … `-4.jpg` | 1280x720 JPG, < 5 MB |
-| **Media** → Landscape Promo | `media/promo-landscape-1920x1080.jpg` | 1920x1080 JPG, < 5 MB |
-| **Media** → Portrait Promo | `media/promo-portrait-1080x1920.jpg` | 1080x1920 JPG, < 5 MB |
-| **Media** → Game Card Promo | `media/promo-card-760x570.jpg` | 760x570 JPG, < 2 MB |
-| **Media** → Gameplay Video (16:9) | `media/gameplay-1280x720.mp4` | H.264 MP4 1280x720, 26 s, 5.6 MB |
-| **Media** → Gameplay Video (4:3) | `media/gameplay-960x720.mp4` | H.264 MP4 960x720, 26 s, 4.5 MB, the same take |
+| **Builds** → upload | `mahjong-jade-garden-y8-v1.0.1.zip` | `index.html` at the zip root, one self-contained file, relative paths |
+| **Media** (all of it in one zip) | `mahjong-jade-garden-y8-media-v1.0.1.zip` | the video and the six screenshots below |
+| **Media** → Standard Screenshot (×3) | `media/screenshots-760x570/1.png` … `3.png` | 760x570 PNG, < 2 MB |
+| **Media** → Widescreen Screenshot (×3) | `media/screenshots-1280x720/1.png` … `3.png` | 1280x720 PNG, < 5 MB |
+| **Media** → Gameplay Video (16:9) | `media/gameplay-1280x720.mp4` | H.264 MP4 1280x720, 36 s, < 50 MB |
+| **Media** → Landscape Promo | `media/promo-landscape-1920x1080.jpg` | 1920x1080 JPG, < 5 MB (unchanged) |
+| **Media** → Portrait Promo | `media/promo-portrait-1080x1920.jpg` | 1080x1920 JPG, < 5 MB (unchanged) |
+| **Media** → Game Card Promo | `media/promo-card-760x570.jpg` | 760x570 JPG, < 2 MB (unchanged) |
 
-Each screenshot shows the same moment at both sizes, laid out natively at that size:
-1. Journey board 22 in play, with a tile picked
-2. A combo (×4) on board 10
-3. A cleared board with its stars and the garden element it restored
-4. The Jade Garden journey map (spring, 9 of 16 elements restored)
+The media is made by `scripts/y8/media.mjs` on a recording build of the Y8 game with the ad adapter disabled
+(`Y8_RECORDING=1`, dist-y8-recording/, never uploaded), so no ad can appear.
 
-The three promos are the game's cover art with the logo, rendered by the game at each size.
+**Screenshots:** active play only: tiles on the board, the HUD visible, a few pairs already taken, no dialog, popup
+or result screen. They are captured at their exact size (PNG, no resizing or editing), on six different journey boards
+over all four seasons: 1280x720 = boards 12 (spring), 27 (summer), 44 (autumn); 760x570 = boards 22 (summer),
+38 (autumn), 57 (winter).
 
-The video is one scripted take of real play, with no intro, menus or sound. Every move is a real click, and the game's
-own hint solver picks the pair. It covers Journey board 10 from the first second: matches, a hint at about 4 s and
-combos, then the board is cleared with 3 stars at about 13 s. That falls inside Y8's 20 s preview. After that, Next
-starts board 11 and play continues to 26 s. The 960x720 clip is the same seeded take (same deal, same moves) recorded
-at 4:3, so the whole board stays in frame.
+**Gameplay video:** one continuous Playwright recording (`recordVideo`, 1280x720) of real tile-matching on journey
+board 41 (100 tiles). The script finds a valid free pair and clicks it at a human pace (a pair every 1.5–2.5 s, with
+mouse travel and the odd hover) and stops long before the board could be cleared, so no "Board cleared" popup ever
+appears. There are no menus, transitions, ads, result screens or cuts. While recording, the game state was sampled
+every 200 ms, and each sample was active play. The only processing was the conversion to H.264 MP4: it starts at the
+first gameplay frame (the page load before the take is left out) and runs 36 s with no cut inside. One frame per
+second was extracted and checked: every frame is the board in play.
 
 ## Basic info (ready to paste)
 
@@ -78,31 +95,31 @@ mahjong, mahjong solitaire, solitaire, tiles, matching, pairs, puzzle, classic, 
   3. then `onAuth`.
   
   `window.y8.emitReadyEvent()` covers an SDK that loaded first. Guests can always play. No ad is requested before init.
-- Interstitials:
+- Interstitials, only at natural breaks after a player click, never during a board:
   - `showAd({ type: 'start' })` on the player's first Play click;
   - `showAd({ type: 'next' })` on Next, Journey or Menu of a cleared board and on Restart (retry) in the pause menu.
   
-  They never fire automatically or during play. The game adds no frequency cap of its own (the SDK paces them). If no
-  ad is shown, the game continues at once.
+  **At most one every 180 s:** none in the first 180 s after the game starts, none within 180 s of the last ad of any
+  type (interstitial or rewarded). A skipped break, or one where no ad is shown, continues at once.
 - `beforeAd` pauses the game and silences it. `afterAd` resumes it and restores the player's audio settings. Each
   request settles exactly once: on `adBreakDone`, on `.catch()`, or on a timeout (nothing started within 8 s).
-- Rewarded (`type: 'reward'`) ads are optional, for +1 hint, undo or shuffle, or a rewarded shuffle at a dead end. The
-  panel explains the reward first ("Watch an ad: +1 hint").
+- Rewarded (`type: 'reward'`) ads are optional, for +1 hint, undo or shuffle, or a rewarded shuffle at a dead end.
+  Every such button shows the ▶ AD badge and "Watch ad" in the player's language; the panel explains the reward first.
   - `beforeReward` calls `showAdFn()`, and the reward is granted only in `adViewed`.
   - `adDismissed` gives nothing.
-  - With no ad, the button says "No ad available right now, try later" and the game goes on.
+  - With no ad available, the button is disabled and says "Ad unavailable"; it comes back when an ad can be asked for.
   
   Nothing essential is behind ads.
 - The game pauses and silences itself when the tab is hidden (`visibilitychange`) or the window loses focus (`blur`),
   and resumes when the player comes back.
 - There are no other ad networks, external links or "More games" buttons. Saves stay in localStorage. With an ad
-  blocker the game is fully playable, and the rewarded buttons are hidden.
+  blocker the game is fully playable (the rewarded buttons show "Ad unavailable").
 
 ## Rebuild
 
 ```sh
 npm ci
-npm run submission:y8   # vite --mode y8 → dist-y8/ → zip + checks (zip and media)
-npm run test:e2e:y8     # Playwright smoke test of dist-y8 with a stubbed Y8 SDK
-npm run media:y8        # screenshots, promos and both videos
+npm run media:y8        # recording build (no ads) → screenshots + the gameplay video (--only promos: the promos)
+npm run submission:y8   # vite --mode y8 → dist-y8/ → upload zip + media zip + checks
+npm run test:e2e:y8     # Playwright tests of dist-y8 with a stubbed Y8 SDK (180 s rule, AD labels in 10 languages, …)
 ```

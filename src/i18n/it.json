@@ -130,6 +130,8 @@
   "ad.oneHint": "+1 aiuto",
   "ad.oneShuffle": "+1 mescolata",
   "ad.oneUndo": "+1 annulla",
+  "ad.watch": "Guarda pubblicità",
+  "ad.unavailable": "Pubblicità non disponibile",
   "stuck.freeShuffle": "Mescola (gratis)",
   "stuck.shuffleLeft": "Mescola (ne restano {n})",
   "settings.tileSize": "Dimensione tessere",

@@ -18,6 +18,7 @@ import { audio } from './audio';
 import { LANGS, LANG_NAMES, browserLangs, getLang, isLang, pickLang, setLang, t, windLetters, type StrKey } from './i18n';
 import { loadSave, resetProgress, saveNow, saveSoon, type BoardInProgress, type SaveData } from './save';
 import { sdk } from './sdk';
+import { Y8_AD_BADGE } from './platform/y8';
 
 export const HINTS_PER_BOARD = 3;
 export const SHUFFLES_PER_BOARD = 2;
@@ -29,10 +30,55 @@ export const ADS_AFTER_BOARDS = 3;
 const NO_AD_MS = 2500;
 /**
  * Portal builds that hide every "watch an ad" button when the portal offers no rewarded ads: Playgama (Bridge
- * isRewardedSupported false), GameMonetize (no rewarded API at all) and Y8 (SDK blocked or not loaded). The other
- * builds keep their buttons (they say "No ad available right now, try later" when no ad comes).
+ * isRewardedSupported false) and GameMonetize (no rewarded API at all). The other builds keep their buttons (they say
+ * "No ad available right now, try later" when no ad comes); Y8 keeps them too, disabled with "Ad unavailable" while no
+ * rewarded ad can be shown (Y8 rule, 1.0.1).
  */
-const noRewarded = () => (__PLATFORM__ === 'playgama' || __PLATFORM__ === 'gamemonetize' || __PLATFORM__ === 'y8') && !sdk.available;
+const noRewarded = () => (__PLATFORM__ === 'playgama' || __PLATFORM__ === 'gamemonetize') && !sdk.available;
+/**
+ * Y8 rewarded button: "▶ AD  Watch ad · +1 hint". While no rewarded ad can be shown (no SDK, ad system not ready,
+ * another ad running, or the last request brought no ad) it is disabled and says "▶ AD  Ad unavailable"; it is
+ * enabled again as soon as an ad can be asked for. The reward only after the ad completed (adViewed).
+ */
+function y8AdButton(button: (html: string, cls: string, fn: () => void) => HTMLButtonElement, label: string, onReward: () => void, cls: string) {
+  const off = `${Y8_AD_BADGE}<span>${t('ad.unavailable')}</span>`;
+  let coolUntil = 0;
+  let asking = false;
+  const b = button(label, cls, async () => {
+    if (b.disabled || asking) return;
+    asking = true;
+    b.disabled = true;
+    const ok = await sdk.rewarded();
+    asking = false;
+    if (ok) {
+      clearInterval(timer);
+      onReward();
+      return;
+    }
+    coolUntil = Date.now() + NO_AD_MS;
+    sync();
+  });
+  b.dataset.testid = 'reward';
+  let mounted = false;
+  let shown: boolean | null = null;
+  const sync = () => {
+    // the dialog closed: stop watching
+    if (mounted && !b.isConnected) return clearInterval(timer);
+    mounted ||= b.isConnected;
+    if (asking) return;
+    const ready = Date.now() >= coolUntil && (sdk.rewardedReady?.() ?? sdk.available);
+    if (ready === shown) return;
+    shown = ready;
+    b.disabled = !ready;
+    b.innerHTML = ready ? label : off;
+    if (ready) delete b.dataset.state;
+    else b.dataset.state = 'noad';
+  };
+  const timer = setInterval(sync, 500);
+  sync();
+  return b;
+}
+
 /** Playgama (2.2.4): boards whose dead end was already rescued by a rewarded shuffle (offered once per board) */
 const adRescued = new WeakSet<object>();
 /** matches within this many ms of each other build a combo */
@@ -589,7 +635,7 @@ class App {
     const badge = (b: HTMLButtonElement, left: number) => {
       const e = b.querySelector('.badge') as HTMLElement;
       // no rewarded ads in this build (Playgama without them, GameMonetize, Y8 without its SDK): no "+1" offer, the count just stays at 0
-      e.innerHTML = left > 0 ? String(left) : noRewarded() ? '0' : `${sdk.name === 'web' ? '' : ICONS.tv}+1`;
+      e.innerHTML = left > 0 ? String(left) : noRewarded() ? '0' : `${sdk.name === 'web' ? '' : __PLATFORM__ === 'y8' ? Y8_AD_BADGE : ICONS.tv}+1`;
       e.classList.toggle('plus', left <= 0);
       b.dataset.out = String(left <= 0);
     };
@@ -795,6 +841,7 @@ class App {
    * shows "No ad available right now, try later" for 2.5 s and re-enables.
    */
   private adButton(label: string, onReward: () => void, cls = 'btn primary') {
+    if (__PLATFORM__ === 'y8') return y8AdButton((h, c, fn) => this.button(h, c, fn), label, onReward, cls);
     const b = this.button(label, cls, async () => {
       if (b.disabled) return;
       b.disabled = true;
@@ -817,6 +864,7 @@ class App {
 
   /** label of a rewarded button: a TV icon + "Watch an ad: +1 hint" (portal builds) or "+1 hint" (web build: free) */
   private rewardLabel(icon: string, key: StrKey) {
+    if (__PLATFORM__ === 'y8') return `${Y8_AD_BADGE}<span>${t('ad.watch')} · ${t(key)}</span>`;
     return sdk.name === 'web' ? `${icon}<span>${t('ad.free', { what: t(key) })}</span>` : `${ICONS.tv}<span>${t('ad.watchFor', { what: t(key) })}</span>`;
   }
 
@@ -899,7 +947,7 @@ class App {
     const restart = this.button(`${ICONS.reset}<span>${t('btn.restart')}</span>`, 'btn ghost', async () => {
       const p = this.play;
       if (!p) return;
-      // Y8: Restart (retry) is a natural break, with the pause menu open: a `next` ad, which the SDK paces
+      // Y8: Restart (retry) is a natural break, with the pause menu open: a `next` ad, under the 180 s rule (y8.ts)
       if (__PLATFORM__ === 'y8') {
         await sdk.interstitial('between');
         if (this.play !== p) return;
@@ -1333,8 +1381,9 @@ class App {
    * - Playgama: an interstitial at every one of these breaks; how often one actually shows is Bridge's call
    *   (Bridge's own platform default delay between interstitials (no override in playgama-bridge-config.json)), as Playgama's docs require: no timers or
    *   counters of the game's own;
-   * - Y8: a `next` ad at every one of these breaks; the Y8 SDK alone paces them (no frequency cap of the game's own),
-   *   and a break with no ad continues at once;
+   * - Y8: a `next` ad request at every one of these breaks, which the Y8 adapter lets through only when 180 s have
+   *   passed since the game started and since the last ad of any type (src/app/platform/y8.ts AdPacer), so never one
+   *   after every board; a break with no ad continues at once;
    * - other portal builds (GameDistribution, GameMonetize, ...): only once the player has cleared at least 3 boards, and
    *   at most one per ~2 minutes.
    */

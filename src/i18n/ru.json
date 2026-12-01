@@ -130,6 +130,8 @@
   "ad.oneHint": "+1 подсказка",
   "ad.oneShuffle": "+1 перемешивание",
   "ad.oneUndo": "+1 отмена",
+  "ad.watch": "Смотреть рекламу",
+  "ad.unavailable": "Реклама недоступна",
   "stuck.freeShuffle": "Перемешать бесплатно",
   "stuck.shuffleLeft": "Перемешать (ещё {n})",
   "settings.tileSize": "Размер плиток",

@@ -135,6 +135,8 @@ function scriptLast(): Plugin {
 
 export default defineConfig(({ mode }) => {
   const platform = platformFor(mode);
+  /** Y8 media recordings only (Y8_RECORDING=1 with --mode y8 → dist-y8-recording/): no SDK tag, no ad adapter */
+  const y8Recording = platform === 'y8' && process.env.Y8_RECORDING === '1';
   return {
     base: './',
     plugins:
@@ -143,13 +145,13 @@ export default defineConfig(({ mode }) => {
         : platform === 'playgama'
           ? [viteSingleFile(), scriptLast(), playgamaBridge()]
           : platform === 'y8'
-            ? [viteSingleFile(), scriptLast(), y8Sdk()]
+            ? [viteSingleFile(), scriptLast(), ...(y8Recording ? [] : [y8Sdk()])]
             : [viteSingleFile(), scriptLast()],
     // the GD game id goes into the GD build only
-    define: { __PLATFORM__: JSON.stringify(platform), __GD_GAME_ID__: JSON.stringify(platform === 'gd' ? GD_GAME_ID : '') },
+    define: { __PLATFORM__: JSON.stringify(platform), __GD_GAME_ID__: JSON.stringify(platform === 'gd' ? GD_GAME_ID : ''), __Y8_NO_ADS__: JSON.stringify(y8Recording) },
     build: {
       target: 'es2020',
-      outDir: platform === 'web' ? 'dist' : `dist-${platform}`,
+      outDir: platform === 'web' ? 'dist' : y8Recording ? 'dist-y8-recording' : `dist-${platform}`,
       assetsInlineLimit: 100_000_000,
       chunkSizeWarningLimit: 4000,
     },

@@ -55,6 +55,8 @@ export interface Platform {
   gameplayStop(): void;
   /** interstitial. Resolves once the ad is done, skipped, failed or timed out. */
   interstitial(slot: AdSlot): Promise<void>;
+  /** Y8 only: a rewarded ad can be asked for right now (else its buttons are disabled: "Ad unavailable") */
+  rewardedReady?(): boolean;
   /** rewarded ad; resolves true only if the reward was earned */
   rewarded(): Promise<boolean>;
 }

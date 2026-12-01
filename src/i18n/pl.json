@@ -130,6 +130,8 @@
   "ad.oneHint": "+1 podpowiedź",
   "ad.oneShuffle": "+1 tasowanie",
   "ad.oneUndo": "+1 cofnięcie",
+  "ad.watch": "Obejrzyj reklamę",
+  "ad.unavailable": "Reklama niedostępna",
   "stuck.freeShuffle": "Tasuj (za darmo)",
   "stuck.shuffleLeft": "Tasuj (zostało {n})",
   "settings.tileSize": "Rozmiar kamieni",

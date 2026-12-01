@@ -224,8 +224,14 @@ body.portrait .tool { flex: 1; max-width: 124px; }
 .btn.danger-fill { background-image: var(--gloss), linear-gradient(#f17a5e, #c63e26); box-shadow: 0 4px 0 #6d1d10, 0 7px 14px rgba(0, 0, 0, 0.28); }
 .btn:disabled { opacity: 0.8; cursor: default; }
 .btn .ico { width: 28px; height: 28px; }
+/* Y8: the visible ad mark on every rewarded button (▶ in a small "AD" badge) */
+.ad-badge { flex: none; display: inline-flex; align-items: center; gap: 3px; padding: 2px 7px 2px 5px; border-radius: 6px; background: #ffd84a; color: #2a1a00; border: 2px solid #3a2404; font: 800 13px/1.1 system-ui, sans-serif; letter-spacing: 0.04em; text-shadow: none; white-space: nowrap; overflow-wrap: normal !important; }
+.ad-badge i { font-style: normal; font-size: 10px; }
+.tool .badge .ad-badge { padding: 0 4px 0 3px; border-width: 1px; border-radius: 4px; font-size: 10px; margin-right: 2px; }
+.tool .badge .ad-badge i { font-size: 8px; }
 .btn.small { min-height: 50px; font-size: 18px; }
 .btn[data-state='noad'] { font-size: 17px; background-image: none; background-color: #3c5a4e; }
+.btn[data-state='noad']:has(.ad-badge) { color: #f3ead2; text-shadow: none; }
 .row { display: flex; gap: 10px; }
 .row > * { flex: 1; min-width: 0; }
 .close-x { position: absolute; top: 12px; right: 12px; width: 44px; height: 44px; border-radius: 12px; border: none; background: transparent; display: grid; place-items: center; padding: 0; }
